@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>C.L.A.U.D.E — 클로드</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; color: #7df9ff; font-family: 'Orbitron', 'Consolas', 'Noto Sans KR', monospace; }
+  body { cursor: crosshair; }
+  #scene { position: fixed; inset: 0; z-index: 0; }
+  .hud { position: fixed; z-index: 10; pointer-events: none; text-shadow: 0 0 8px #00e5ff, 0 0 16px #00e5ff80; }
+  .hud.click { pointer-events: auto; }
+
+  /* === 상단 HUD === */
+  #hud-top {
+    top: 24px; left: 0; right: 0;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: 0 32px;
+  }
+  .panel {
+    background: rgba(0, 30, 50, 0.25);
+    border: 1px solid rgba(0, 229, 255, 0.4);
+    backdrop-filter: blur(2px);
+    padding: 10px 16px;
+    font-size: 11px;
+    letter-spacing: 2px;
+    clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  }
+  .panel .label { opacity: 0.6; font-size: 9px; margin-bottom: 4px; }
+  .panel .value { font-size: 14px; font-weight: 700; color: #b6faff; }
+
+  /* === 중앙 상태 === */
+  #hud-center {
+    top: 50%; left: 50%; transform: translate(-50%, -50%);
+    text-align: center;
+    opacity: 0;
+    transition: opacity 1.2s ease;
+  }
+  #hud-center.visible { opacity: 1; }
+  #hud-center .greet {
+    font-size: 38px; font-weight: 300; letter-spacing: 8px;
+    margin-bottom: 8px;
+  }
+  #hud-center .sub {
+    font-size: 13px; opacity: 0.6; letter-spacing: 6px;
+  }
+
+  /* === 하단 음성 시각화 === */
+  #hud-bottom {
+    bottom: 32px; left: 50%; transform: translateX(-50%);
+    width: 520px; text-align: center;
+  }
+  #waveform {
+    height: 60px; width: 100%;
+    display: flex; align-items: center; justify-content: center; gap: 3px;
+    margin-bottom: 14px;
+  }
+  .bar {
+    width: 3px; height: 4px; background: #00e5ff;
+    box-shadow: 0 0 6px #00e5ff;
+    transition: height 0.08s linear;
+  }
+  #status {
+    font-size: 12px; letter-spacing: 4px; opacity: 0.8;
+  }
+  #status .dot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: #00e5ff; box-shadow: 0 0 10px #00e5ff;
+    margin-right: 8px; vertical-align: middle;
+    animation: pulse 1.5s infinite ease-in-out;
+  }
+  #status.listening .dot { background: #00ff88; box-shadow: 0 0 10px #00ff88; }
+  #status.active .dot { background: #ffaa00; box-shadow: 0 0 12px #ffaa00; }
+  @keyframes pulse {
+    0%, 100% { opacity: 0.4; transform: scale(0.9); }
+    50% { opacity: 1; transform: scale(1.1); }
+  }
+
+  /* === 측면 데이터 패널 === */
+  #hud-left, #hud-right {
+    top: 50%; transform: translateY(-50%);
+    width: 200px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  #hud-left { left: 32px; }
+  #hud-right { right: 32px; }
+  .data-row {
+    background: rgba(0, 30, 50, 0.2);
+    border-left: 2px solid #00e5ff;
+    padding: 8px 12px;
+    font-size: 10px; letter-spacing: 2px;
+  }
+  .data-row .k { opacity: 0.5; font-size: 9px; }
+  .data-row .v { color: #b6faff; font-size: 12px; font-weight: 700; }
+
+  /* === 활성화 버튼 (브라우저 자동재생 정책 대응) === */
+  #boot {
+    position: fixed; inset: 0; z-index: 100;
+    background: #000;
+    display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 24px;
+    cursor: pointer;
+  }
+  #boot.gone { display: none; }
+  #boot .ring {
+    width: 120px; height: 120px;
+    border: 2px solid #00e5ff; border-radius: 50%;
+    border-top-color: transparent;
+    animation: spin 2s linear infinite;
+    box-shadow: 0 0 30px #00e5ff80, inset 0 0 30px #00e5ff40;
+  }
+  #boot .label {
+    font-size: 16px; letter-spacing: 8px; color: #7df9ff;
+    text-shadow: 0 0 10px #00e5ff;
+  }
+  #boot .hint { font-size: 11px; opacity: 0.5; letter-spacing: 3px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* === 캡션 (인식된 음성) === */
+  #caption {
+    position: fixed; bottom: 120px; left: 50%; transform: translateX(-50%);
+    z-index: 11; font-size: 11px; opacity: 0.5; letter-spacing: 3px;
+    pointer-events: none;
+  }
+
+  /* === 활성 모드 글로벌 === */
+  body.active .panel { border-color: rgba(255, 170, 0, 0.6); }
+  body.active .bar { background: #ffaa00; box-shadow: 0 0 6px #ffaa00; }
+</style>
+</head>
+<body>
+
+<div id="boot">
+  <div class="ring"></div>
+  <div class="label">C.L.A.U.D.E</div>
+  <div class="hint">CLICK TO INITIALIZE · FULLSCREEN MODE</div>
+  <div class="hint" style="font-size: 9px; opacity: 0.4; letter-spacing: 2px;">ESC · 창모드 복귀  |  F · 풀스크린 토글  |  J · 수동 활성화</div>
+</div>
+
+<canvas id="scene"></canvas>
+
+<div id="hud-top" class="hud">
+  <div class="panel">
+    <div class="label">SYSTEM TIME</div>
+    <div class="value" id="time">--:--:--</div>
+  </div>
+  <div class="panel" style="text-align: center;">
+    <div class="label">C.L.A.U.D.E</div>
+    <div class="value">COGNITIVE LANGUAGE ASSISTANT · UNIFIED DOMAIN EXPERT</div>
+  </div>
+  <div class="panel" style="text-align: right;">
+    <div class="label">DATE</div>
+    <div class="value" id="date">----/--/--</div>
+  </div>
+</div>
+
+<div id="hud-left" class="hud">
+  <div class="data-row"><div class="k">CPU LOAD</div><div class="v" id="cpu">12%</div></div>
+  <div class="data-row"><div class="k">MEMORY</div><div class="v" id="mem">4.2GB</div></div>
+  <div class="data-row"><div class="k">NETWORK</div><div class="v" id="net">SECURE</div></div>
+  <div class="data-row"><div class="k">UPTIME</div><div class="v" id="up">00:00:00</div></div>
+</div>
+
+<div id="hud-right" class="hud">
+  <div class="data-row"><div class="k">USER</div><div class="v">SCM 전문가</div></div>
+  <div class="data-row"><div class="k">PROJECT</div><div class="v">LGES NextSCM</div></div>
+  <div class="data-row"><div class="k">SECURITY</div><div class="v">LEVEL 9</div></div>
+  <div class="data-row"><div class="k">VOICE</div><div class="v" id="voice-stat">STANDBY</div></div>
+  <div class="data-row"><div class="k">DISPLAY</div><div class="v" id="fs-stat">WINDOWED</div></div>
+</div>
+
+<div id="hud-center" class="hud">
+  <div class="greet">안녕하세요, 대장님</div>
+  <div class="sub">CLAUDE ONLINE — AT YOUR SERVICE</div>
+</div>
+
+<div id="hud-bottom" class="hud">
+  <div id="waveform"></div>
+  <div id="status"><span class="dot"></span><span id="status-text">대기 중 · 마이크 권한 필요</span></div>
+</div>
+
+<div id="caption"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ====================== THREE.JS SCENE ======================
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 1000);
+camera.position.z = 14;
+
+// === 중앙 코어 (아크 리액터 느낌) ===
+const coreGeom = new THREE.IcosahedronGeometry(1.6, 1);
+const coreMat = new THREE.MeshBasicMaterial({
+  color: 0x00e5ff, wireframe: true, transparent: true, opacity: 0.9
+});
+const core = new THREE.Mesh(coreGeom, coreMat);
+scene.add(core);
+
+// === 내부 솔리드 구체 (글로우) ===
+const innerGeom = new THREE.SphereGeometry(1.2, 32, 32);
+const innerMat = new THREE.MeshBasicMaterial({
+  color: 0x00ccff, transparent: true, opacity: 0.15
+});
+const inner = new THREE.Mesh(innerGeom, innerMat);
+scene.add(inner);
+
+// === 회전 링 시스템 (3개의 토러스) ===
+const rings = [];
+const ringColors = [0x00e5ff, 0x7df9ff, 0x00aaff];
+for (let i = 0; i < 3; i++) {
+  const g = new THREE.TorusGeometry(3 + i * 0.7, 0.02, 8, 100);
+  const m = new THREE.MeshBasicMaterial({
+    color: ringColors[i], transparent: true, opacity: 0.7 - i * 0.15
+  });
+  const r = new THREE.Mesh(g, m);
+  r.rotation.x = Math.random() * Math.PI;
+  r.rotation.y = Math.random() * Math.PI;
+  rings.push({ mesh: r, speedX: 0.003 + i * 0.002, speedY: 0.004 - i * 0.001 });
+  scene.add(r);
+}
+
+// === 외곽 와이어프레임 구체 ===
+const outerGeom = new THREE.SphereGeometry(5.5, 24, 16);
+const outerMat = new THREE.MeshBasicMaterial({
+  color: 0x004488, wireframe: true, transparent: true, opacity: 0.25
+});
+const outer = new THREE.Mesh(outerGeom, outerMat);
+scene.add(outer);
+
+// === 파티클 필드 ===
+const pCount = 800;
+const pGeom = new THREE.BufferGeometry();
+const pPos = new Float32Array(pCount * 3);
+for (let i = 0; i < pCount; i++) {
+  const r = 8 + Math.random() * 15;
+  const theta = Math.random() * Math.PI * 2;
+  const phi = Math.acos(2 * Math.random() - 1);
+  pPos[i*3]   = r * Math.sin(phi) * Math.cos(theta);
+  pPos[i*3+1] = r * Math.sin(phi) * Math.sin(theta);
+  pPos[i*3+2] = r * Math.cos(phi);
+}
+pGeom.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+const pMat = new THREE.PointsMaterial({
+  color: 0x00e5ff, size: 0.04, transparent: true, opacity: 0.6
+});
+const particles = new THREE.Points(pGeom, pMat);
+scene.add(particles);
+
+// === 상태 ===
+const state = {
+  active: false,
+  pulseTarget: 1.0,
+  pulseCur: 1.0,
+  spinBoost: 1.0
+};
+
+// === 활성화 함수 ===
+function activate() {
+  if (state.active) return;
+  state.active = true;
+  state.pulseTarget = 1.6;
+  state.spinBoost = 4.0;
+  document.body.classList.add('active');
+  document.getElementById('hud-center').classList.add('visible');
+  document.getElementById('status').className = 'active';
+  document.getElementById('status-text').textContent = '활성화됨 · LISTENING';
+  // 색상 변경 (호박색/주황)
+  coreMat.color.setHex(0xffaa00);
+  innerMat.color.setHex(0xffaa00);
+  rings.forEach((r, i) => r.mesh.material.color.setHex([0xffaa00, 0xffcc44, 0xff8800][i]));
+  pMat.color.setHex(0xffaa00);
+  // 3초 후 인사 페이드아웃, 일반 활성 상태 유지
+  setTimeout(() => {
+    state.pulseTarget = 1.2;
+    state.spinBoost = 2.0;
+  }, 3000);
+}
+
+function deactivate() {
+  state.active = false;
+  state.pulseTarget = 1.0;
+  state.spinBoost = 1.0;
+  document.body.classList.remove('active');
+  document.getElementById('hud-center').classList.remove('visible');
+  document.getElementById('status').className = 'listening';
+  document.getElementById('status-text').textContent = '듣는 중 · "클로드"라고 말해보세요';
+  coreMat.color.setHex(0x00e5ff);
+  innerMat.color.setHex(0x00ccff);
+  rings.forEach((r, i) => r.mesh.material.color.setHex(ringColors[i]));
+  pMat.color.setHex(0x00e5ff);
+}
+
+// === 애니메이션 루프 ===
+let t = 0;
+function animate() {
+  requestAnimationFrame(animate);
+  t += 0.016;
+  // 펄스 보간
+  state.pulseCur += (state.pulseTarget - state.pulseCur) * 0.05;
+  const pulse = state.pulseCur + Math.sin(t * 2) * 0.03;
+  core.scale.setScalar(pulse);
+  inner.scale.setScalar(pulse * 0.95);
+
+  // 회전
+  core.rotation.x += 0.005 * state.spinBoost;
+  core.rotation.y += 0.007 * state.spinBoost;
+  inner.rotation.y -= 0.003 * state.spinBoost;
+  outer.rotation.y += 0.0008;
+  outer.rotation.x += 0.0003;
+
+  rings.forEach(r => {
+    r.mesh.rotation.x += r.speedX * state.spinBoost;
+    r.mesh.rotation.y += r.speedY * state.spinBoost;
+  });
+
+  particles.rotation.y += 0.0006;
+  particles.rotation.x += 0.0002;
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ====================== HUD 업데이트 ======================
+const bootTime = Date.now();
+function pad(n) { return String(n).padStart(2, '0'); }
+function updateHud() {
+  const now = new Date();
+  document.getElementById('time').textContent =
+    `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  document.getElementById('date').textContent =
+    `${now.getFullYear()}.${pad(now.getMonth()+1)}.${pad(now.getDate())}`;
+
+  const up = Math.floor((Date.now() - bootTime) / 1000);
+  document.getElementById('up').textContent =
+    `${pad(Math.floor(up/3600))}:${pad(Math.floor((up%3600)/60))}:${pad(up%60)}`;
+
+  // 가상 시스템 통계 (시각적 효과용)
+  document.getElementById('cpu').textContent = (8 + Math.floor(Math.random()*20)) + '%';
+  document.getElementById('mem').textContent = (3.8 + Math.random()*1.2).toFixed(1) + 'GB';
+}
+setInterval(updateHud, 1000);
+updateHud();
+
+// ====================== 웨이브폼 시각화 ======================
+const wf = document.getElementById('waveform');
+const BARS = 60;
+const bars = [];
+for (let i = 0; i < BARS; i++) {
+  const b = document.createElement('div');
+  b.className = 'bar';
+  wf.appendChild(b);
+  bars.push(b);
+}
+let audioCtx = null, analyser = null, dataArr = null;
+function setupAudio(stream) {
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = audioCtx.createMediaStreamSource(stream);
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 128;
+  src.connect(analyser);
+  dataArr = new Uint8Array(analyser.frequencyBinCount);
+  drawWaveform();
+}
+function drawWaveform() {
+  requestAnimationFrame(drawWaveform);
+  if (!analyser) return;
+  analyser.getByteFrequencyData(dataArr);
+  for (let i = 0; i < BARS; i++) {
+    const v = dataArr[i % dataArr.length] / 255;
+    bars[i].style.height = Math.max(3, v * 50) + 'px';
+  }
+}
+// 유휴 시 더미 애니메이션
+setInterval(() => {
+  if (!analyser) {
+    for (let i = 0; i < BARS; i++) {
+      bars[i].style.height = (3 + Math.random() * 6) + 'px';
+    }
+  }
+}, 120);
+
+// ====================== 음성 인식 (Web Speech API) ======================
+function startSpeech() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    document.getElementById('status-text').textContent = '브라우저가 음성 인식 미지원';
+    document.getElementById('voice-stat').textContent = 'N/A';
+    return;
+  }
+  const rec = new SR();
+  rec.lang = 'ko-KR';
+  rec.continuous = true;
+  rec.interimResults = true;
+
+  rec.onstart = () => {
+    document.getElementById('status').className = 'listening';
+    document.getElementById('status-text').textContent = '듣는 중 · "클로드"라고 말해보세요';
+    document.getElementById('voice-stat').textContent = 'ACTIVE';
+  };
+
+  rec.onresult = (e) => {
+    let txt = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      txt += e.results[i][0].transcript;
+    }
+    document.getElementById('caption').textContent = '> ' + txt;
+    // 트리거 단어 매칭 (오인식 변형 포함)
+    const triggers = ['클로드', '클라우드', '클로우드', '클라드', 'claude', 'CLAUDE'];
+    if (triggers.some(w => txt.toLowerCase().includes(w.toLowerCase()))) {
+      activate();
+      // 5초 후 자동 비활성화 (인사 후 일반 활성)
+      setTimeout(() => {
+        if (state.active) deactivate();
+        document.getElementById('caption').textContent = '';
+      }, 8000);
+    }
+  };
+
+  rec.onerror = (e) => {
+    document.getElementById('status-text').textContent = '오류: ' + e.error;
+  };
+
+  rec.onend = () => {
+    // 자동 재시작
+    try { rec.start(); } catch(_) {}
+  };
+
+  try { rec.start(); } catch(_) {}
+}
+
+// ====================== 풀스크린 제어 ======================
+async function enterFullscreen() {
+  const el = document.documentElement;
+  try {
+    if (el.requestFullscreen) await el.requestFullscreen();
+    else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+    else if (el.msRequestFullscreen) await el.msRequestFullscreen();
+  } catch (err) {
+    console.warn('Fullscreen denied:', err);
+  }
+}
+function exitFullscreen() {
+  if (document.exitFullscreen) document.exitFullscreen();
+  else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+  else if (document.msExitFullscreen) document.msExitFullscreen();
+}
+function isFullscreen() {
+  return !!(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement);
+}
+function toggleFullscreen() {
+  if (isFullscreen()) exitFullscreen();
+  else enterFullscreen();
+}
+// 풀스크린 상태 변화 감지 (ESC 포함)
+function onFsChange() {
+  const fs = isFullscreen();
+  const stat = document.getElementById('fs-stat');
+  if (stat) {
+    stat.textContent = fs ? 'FULLSCREEN' : 'WINDOWED';
+    stat.style.color = fs ? '#00ff88' : '#b6faff';
+  }
+}
+document.addEventListener('fullscreenchange', onFsChange);
+document.addEventListener('webkitfullscreenchange', onFsChange);
+document.addEventListener('msfullscreenchange', onFsChange);
+
+// ====================== 부팅 시퀀스 ======================
+document.getElementById('boot').addEventListener('click', async () => {
+  document.getElementById('boot').classList.add('gone');
+  // 사용자 제스처 컨텍스트에서 풀스크린 + 마이크 동시 요청
+  await enterFullscreen();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    setupAudio(stream);
+    startSpeech();
+  } catch (err) {
+    document.getElementById('status-text').textContent = '마이크 권한 거부됨';
+    document.getElementById('voice-stat').textContent = 'DENIED';
+  }
+  onFsChange();
+});
+
+// 키보드 단축키
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'j' || e.key === 'J') {
+    if (state.active) deactivate(); else activate();
+  }
+  if (e.key === 'f' || e.key === 'F') {
+    toggleFullscreen();
+  }
+  // ESC는 브라우저가 풀스크린에서 자동으로 처리함 — 별도 핸들러 불필요
+  // 다만 창모드에서 ESC 누르면 상태 텍스트 갱신만 수행
+  if (e.key === 'Escape' && !isFullscreen()) {
+    // 이미 창모드, 아무 동작 없음
+  }
+});
+</script>
+</body>
+</html>
